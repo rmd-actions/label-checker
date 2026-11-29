@@ -1,0 +1,265 @@
+export type ParameterisedText = {
+	readonly template: string;
+	readonly parameters: Readonly<Record<string, string>>;
+};
+
+export type Text = string | ParameterisedText;
+
+export type NonEmptyArray<T> = [T, ...T[]];
+
+export type ReadonlyNonEmptyArray<T> = readonly [T, ...T[]];
+
+export type Heading = {
+	readonly name: Text;
+	readonly published?: boolean;
+};
+
+const unpublishedHeadingInput: unique symbol = Symbol("unpublished heading");
+
+type UnpublishedHeadingInput = {
+	readonly [unpublishedHeadingInput]: Text;
+};
+
+export type HeadingInput = Text | UnpublishedHeadingInput;
+
+export type Cell = {
+	readonly heading: Heading;
+	readonly value: Text;
+};
+
+export type Row = readonly Cell[];
+
+export type Table = {
+	readonly caption?: Text;
+	readonly rows: ReadonlyNonEmptyArray<Row>;
+	readonly [validatedTable]: true;
+};
+
+declare const validatedTable: unique symbol;
+
+export type ContentItem =
+	| { type: "text"; text: Text }
+	| { type: "table"; table: Table };
+
+export type TableFactoryInput = {
+	caption?: Text;
+	headings: HeadingInput[];
+	rows: NonEmptyArray<Text[]>;
+};
+
+export type Example = {
+	id: string;
+	content: NonEmptyArray<ContentItem>;
+	associatedData?: Record<string, unknown>;
+};
+
+export type Rule = {
+	definition: string;
+	examples: Example[];
+};
+
+export type Specification = {
+	title: string;
+	rules: Rule[];
+};
+
+export function expandText(text: Text): string {
+	if (typeof text === "string") {
+		return text;
+	}
+
+	return text.template.replace(/\{(\w+)\}/g, (_match, name: string) => {
+		const value = text.parameters[name];
+
+		if (value === undefined) {
+			throw new Error(`Unknown example placeholder: {${name}}`);
+		}
+
+		return value;
+	});
+}
+
+export function unpublished(name: Text): UnpublishedHeadingInput {
+	return { [unpublishedHeadingInput]: name };
+}
+
+export function table({ caption, headings, rows }: TableFactoryInput): Table {
+	if (headings.length === 0) {
+		throw new Error("A table must contain at least one heading.");
+	}
+
+	const normalisedHeadings = headings.map((heading): Heading => {
+		if (
+			typeof heading === "object" &&
+			heading !== null &&
+			unpublishedHeadingInput in heading
+		) {
+			return {
+				name: heading[unpublishedHeadingInput],
+				published: false,
+			};
+		}
+
+		return { name: heading };
+	});
+	const expandedHeadings = normalisedHeadings.map((heading) =>
+		expandText(heading.name),
+	);
+	const uniqueHeadingKeys = expandedHeadings.map((heading) =>
+		heading.toLowerCase(),
+	);
+	if (new Set(uniqueHeadingKeys).size !== uniqueHeadingKeys.length) {
+		throw new Error("Table headings must be unique.");
+	}
+
+	const pairedRows = rows.map((row, rowIndex) => {
+		if (row.length !== headings.length) {
+			throw new Error(
+				`Table row ${rowIndex + 1} has ${row.length} values, but there are ${headings.length} headings.`,
+			);
+		}
+
+		return normalisedHeadings.map((heading, index) => {
+			const value = row[index];
+			if (value === undefined) {
+				throw new Error(
+					`Table row ${rowIndex + 1} is missing a value for heading "${expandText(heading.name)}".`,
+				);
+			}
+
+			return { heading, value };
+		});
+	});
+
+	if (pairedRows.length === 0) {
+		throw new Error("A table must contain at least one data row.");
+	}
+
+	const [firstRow, ...remainingRows] = pairedRows;
+	if (firstRow === undefined) {
+		throw new Error("A table must contain at least one data row.");
+	}
+
+	const result = {
+		...(caption === undefined ? {} : { caption }),
+		rows: [firstRow, ...remainingRows],
+	};
+	// biome-ignore lint/nursery/noUnsafeTypeAssertion: The private brand is compile-time-only and is created only after validation.
+	return result as unknown as Table;
+}
+
+export function hasColumn(table: Table, heading: string): boolean {
+	return table.rows[0].some(
+		(cell) => expandText(cell.heading.name) === heading,
+	);
+}
+
+export function rawCellAt(row: Row, heading: string): Text {
+	const cell = row.find(
+		(candidate) => expandText(candidate.heading.name) === heading,
+	);
+	if (cell === undefined) {
+		throw new Error(
+			`Could not find a table cell with the heading: "${heading}".`,
+		);
+	}
+
+	return cell.value;
+}
+
+export function rawCellAtAnyOf(row: Row, ...headings: string[]): Text {
+	const cell = headings
+		.map((heading) =>
+			row.find((candidate) => expandText(candidate.heading.name) === heading),
+		)
+		.find((candidate) => candidate !== undefined);
+	if (cell === undefined) {
+		throw new Error(
+			`Could not find a table cell with any of the headings: ${headings.map((heading) => `"${heading}"`).join(", ")}.`,
+		);
+	}
+
+	return cell.value;
+}
+
+export function cellAt(row: Row, heading: string): string {
+	return expandText(rawCellAt(row, heading));
+}
+
+export function cellAtAnyOf(row: Row, ...headings: string[]): string {
+	return expandText(rawCellAtAnyOf(row, ...headings));
+}
+
+export function textAt(example: Example, index: number): Text {
+	const texts = example.content.filter((item) => item.type === "text");
+	const item = texts[index];
+	if (item === undefined) {
+		throw new Error(
+			`Example "${example.id}" has ${texts.length} text item${texts.length === 1 ? "" : "s"}; textAt() index ${index} is out of range.`,
+		);
+	}
+
+	return item.text;
+}
+
+export function soleText(example: Example): Text {
+	const texts = example.content.filter((item) => item.type === "text");
+	const [soleTextItem] = texts;
+
+	if (soleTextItem === undefined) {
+		throw new Error(
+			`Example "${example.id}" contains no text items; soleText() requires exactly one.`,
+		);
+	}
+
+	if (texts.length > 1) {
+		throw new Error(
+			`Example "${example.id}" contains multiple text items; soleText() requires exactly one. Use textAt() to select a text item by position.`,
+		);
+	}
+
+	return soleTextItem.text;
+}
+
+export function tableAt(example: Example, index: number): Table {
+	const tables = example.content.filter((item) => item.type === "table");
+	const item = tables[index];
+	if (item === undefined) {
+		throw new Error(
+			`Example "${example.id}" has ${tables.length} table${tables.length === 1 ? "" : "s"}; tableAt() index ${index} is out of range.`,
+		);
+	}
+
+	return item.table;
+}
+
+export function soleTable(example: Example): Table {
+	const tables = example.content.filter((item) => item.type === "table");
+	const [soleTableItem] = tables;
+
+	if (soleTableItem === undefined) {
+		throw new Error(
+			`Example "${example.id}" contains no tables; soleTable() requires exactly one.`,
+		);
+	}
+
+	if (tables.length > 1) {
+		throw new Error(
+			`Example "${example.id}" contains multiple tables; soleTable() requires exactly one. Use tableAt() to select a table by position.`,
+		);
+	}
+
+	return soleTableItem.table;
+}
+
+export function assertUniqueExampleIds(specification: Specification): void {
+	const ids = new Set<string>();
+
+	for (const example of specification.rules.flatMap((rule) => rule.examples)) {
+		if (ids.has(example.id)) {
+			throw new Error(`Duplicate example ID: ${example.id}`);
+		}
+
+		ids.add(example.id);
+	}
+}
