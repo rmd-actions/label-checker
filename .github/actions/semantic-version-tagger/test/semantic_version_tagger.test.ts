@@ -2,52 +2,60 @@
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { FakeGitHubApi } from "./fake-github-api.ts";
+import { renderSpecification } from "../../../../shared/specification-by-example/src/markdown-renderer.ts";
+import type {
+	Example,
+	Table,
+} from "../../../../shared/specification-by-example/src/specification-by-example.ts";
 import {
-	existingAliasSemanticVersionTagRule,
-	existingSemanticVersionTagRule,
-	majorLevelSemanticVersionRule,
-	minorLevelSemanticVersionRule,
-	missingSemanticVersionTagsRule,
-	patchLevelSemanticVersionRule,
-} from "./semantic-version-test-definitions.ts";
+	expandText,
+	tableAt,
+	textAt,
+} from "../../../../shared/specification-by-example/src/specification-by-example.ts";
+import { registerSpecificationTests } from "../../../../shared/specification-by-example/src/specification-test-registration.ts";
+import { FakeGitHubApi } from "../../test-support/fake-github-api.ts";
+import { semanticVersionTaggingSpecification } from "./semantic-version-tagger-specification.ts";
 
-function expandDescription<T extends { description: string }>(
-	example: T,
-): string {
-	return example.description.replace(
-		/\{([^}]+)\}/g,
-		(_, parameterName: string) => {
-			if (!Object.hasOwn(example, parameterName)) {
-				throw new Error(
-					`Example description references unknown parameter: ${parameterName}`,
-				);
-			}
+const repository = "agilepathway/semantic-version-tagger-spec";
 
-			return String(Reflect.get(example, parameterName));
-		},
+// Register specification-driven tests.
+registerSpecificationTests(
+	semanticVersionTaggingSpecification,
+	runTaggingExample,
+);
+
+test("published semantic-version tagging specification is up to date", async () => {
+	const publishedMarkdown = await readFile(
+		new URL("../spec/semantic-version-tagging.md", import.meta.url),
+		"utf8",
 	);
-}
+	const expectedMarkdown = renderSpecification(
+		semanticVersionTaggingSpecification,
+	);
 
-test("rejects unknown Example description parameters", () => {
-	assert.throws(
-		() => expandDescription({ description: "A `{missing}` value" }),
-		{
-			message: "Example description references unknown parameter: missing",
-		},
+	assert.equal(
+		publishedMarkdown,
+		expectedMarkdown,
+		"Published semantic-version-tagging.md is stale. Regenerate it with:\n" +
+			"node .github/actions/semantic-version-tagger/test/publish-semantic-version-tagging-spec.ts",
 	);
 });
 
-test("expands known Example description parameters", () => {
-	const example = {
-		description: "A {first} value and a {second} value",
-		first: "one",
-		second: "two",
-	};
+test("uses plain text in specification table cells", () => {
+	const cells = semanticVersionTaggingSpecification.rules.flatMap((rule) =>
+		rule.examples.flatMap((example) =>
+			example.content.flatMap((item) =>
+				item.type === "table" ? item.table.rows.flat() : [],
+			),
+		),
+	);
 
-	assert.equal(expandDescription(example), "A one value and a two value");
+	for (const cell of cells) {
+		assert.doesNotMatch(expandText(cell), /[`*]/);
+	}
 });
 
 test("prints updated tags with short commit SHAs", async () => {
@@ -62,7 +70,7 @@ test("prints updated tags with short commit SHAs", async () => {
 	const apiUrl = await fakeGitHubApi.start();
 
 	try {
-		const result = await runAction(apiUrl, commit);
+		const result = await runAction(apiUrl, "v2.0.1", commit);
 
 		assert.equal(result.status, 0, result.stderr);
 		assert.equal(
@@ -81,21 +89,65 @@ test("prints updated tags with short commit SHAs", async () => {
 	}
 });
 
-for (const rule of [
-	patchLevelSemanticVersionRule,
-	minorLevelSemanticVersionRule,
-	majorLevelSemanticVersionRule,
-	missingSemanticVersionTagsRule,
-	existingSemanticVersionTagRule,
-	existingAliasSemanticVersionTagRule,
-]) {
-	for (const example of rule.examples) {
-		test(expandDescription(example), example.run.bind(example));
+async function runTaggingExample(example: Example): Promise<void> {
+	const table = plainTable(tableAt(example, 1));
+	const fakeGitHubApi = new FakeGitHubApi(tagState(table, "Before"));
+	const apiUrl = await fakeGitHubApi.start();
+
+	try {
+		const result = await runAction(
+			apiUrl,
+			textAt(example, 0).parameters.semanticVersion,
+			textAt(example, 0).parameters.commit,
+		);
+
+		if (example.id === "rejects-existing-version-tag") {
+			assert.equal(result.status, 1, result.stderr);
+			assert.match(result.stderr, /The version tag v2\.0\.1 already exists\./);
+		} else {
+			assert.equal(result.status, 0, result.stderr);
+		}
+
+		assert.deepEqual(
+			Object.fromEntries(fakeGitHubApi.tagState()),
+			Object.fromEntries(tagState(table, "After")),
+		);
+	} finally {
+		await fakeGitHubApi.stop();
 	}
+}
+
+type PlainTable = { headers: string[]; rows: string[][] };
+
+function plainTable(table: Table): PlainTable {
+	return {
+		headers: table.headers.map(expandText),
+		rows: table.rows.map((row) => row.map(expandText)),
+	};
+}
+
+function tagState(
+	table: PlainTable,
+	column: "Before" | "After",
+): Map<string, string> {
+	const tagIndex = table.headers.indexOf("Tag");
+	const valueIndex = table.headers.indexOf(column);
+
+	return new Map(
+		table.rows.flatMap((row): [string, string][] => {
+			const value = row[valueIndex];
+			if (value === "—") {
+				return [];
+			}
+
+			return [[row[tagIndex], value]];
+		}),
+	);
 }
 
 function runAction(
 	apiUrl: string,
+	semanticVersion: string,
 	commit: string,
 ): Promise<{ status: number | null; stdout: string; stderr: string }> {
 	return new Promise((resolve, reject) => {
@@ -107,10 +159,10 @@ function runAction(
 			],
 			{
 				env: {
-					GITHUB_REPOSITORY: "agilepathway/semantic-version-tagger-spec",
+					GITHUB_REPOSITORY: repository,
 					GITHUB_TOKEN: "fake-token",
 					GITHUB_API_URL: apiUrl,
-					"INPUT_SEMANTIC-VERSION": "v2.0.1",
+					"INPUT_SEMANTIC-VERSION": semanticVersion,
 					INPUT_COMMIT: commit,
 				},
 				stdio: ["ignore", "pipe", "pipe"],
