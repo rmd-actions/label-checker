@@ -1,0 +1,439 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { renderSpecification } from "../src/markdown-renderer.ts";
+import type {
+	ContentItem,
+	Specification,
+} from "../src/specification-by-example.ts";
+import { table, unpublished } from "../src/specification-by-example.ts";
+
+test("renderSpecification expands parameterised text", () => {
+	const specification: Specification = {
+		title: "A specification",
+		rules: [
+			{
+				definition: "The rule.",
+				examples: [
+					{
+						id: "version-release",
+						content: [
+							{
+								type: "text",
+								text: {
+									template: "A `{version}` release",
+									parameters: { version: "v1.2.3" },
+								},
+							},
+						],
+					},
+				],
+			},
+		],
+	};
+
+	assert.equal(
+		renderSpecification(specification),
+		[
+			"# A specification",
+			"",
+			"---",
+			"",
+			"## Rule",
+			"",
+			"The rule.",
+			"",
+			"### Example",
+			"",
+			"A `v1.2.3` release",
+			"",
+			"---",
+		].join("\n"),
+	);
+});
+
+test("renderSpecification preserves ordered content, tables, rules, and examples", () => {
+	const specification: Specification = {
+		title: "A specification",
+		rules: [
+			{
+				definition: "The first rule.",
+				examples: [
+					{
+						id: "ordered-content",
+						content: [
+							{
+								type: "text",
+								text: "Before the table.",
+							},
+							{
+								type: "table",
+								table: table({
+									caption: {
+										template: "A {kind} caption.",
+										parameters: { kind: "table" },
+									},
+									headings: ["Name", "Value"],
+									rows: [
+										["first", "one"],
+										["second", "two"],
+									],
+								}),
+							},
+							{
+								type: "text",
+								text: "After the table.",
+							},
+						],
+					},
+					{
+						id: "second-example",
+						content: [
+							{
+								type: "text",
+								text: "A second example.",
+							},
+						],
+					},
+				],
+			},
+			{
+				definition: "The second rule.",
+				examples: [
+					{
+						id: "different-table",
+						content: [
+							{
+								type: "table",
+								table: table({
+									headings: ["Only heading"],
+									rows: [["only row"]],
+								}),
+							},
+							{
+								type: "text",
+								text: "A table with a different shape.",
+							},
+						],
+					},
+				],
+			},
+		],
+	};
+
+	assert.equal(
+		renderSpecification(specification),
+		[
+			"# A specification",
+			"",
+			"---",
+			"",
+			"## Rule",
+			"",
+			"The first rule.",
+			"",
+			"### Example",
+			"",
+			"Before the table.",
+			"",
+			"A table caption.",
+			"",
+			"| Name | Value |",
+			"|---|---|",
+			"| first | one |",
+			"| second | two |",
+			"",
+			"After the table.",
+			"",
+			"### Example",
+			"",
+			"A second example.",
+			"",
+			"---",
+			"",
+			"## Rule",
+			"",
+			"The second rule.",
+			"",
+			"### Example",
+			"",
+			"| Only heading |",
+			"|---|",
+			"| only row |",
+			"",
+			"A table with a different shape.",
+			"",
+			"---",
+		].join("\n"),
+	);
+});
+
+test("renderSpecification escapes literal pipes in table headers and cells", () => {
+	const specification: Specification = {
+		title: "A specification",
+		rules: [
+			{
+				definition: "The rule.",
+				examples: [
+					{
+						id: "table-with-pipes",
+						content: [
+							{
+								type: "table",
+								table: table({
+									headings: ["Name | label", "Value"],
+									rows: [["first", "one | two"]],
+								}),
+							},
+						],
+					},
+				],
+			},
+		],
+	};
+
+	assert.equal(
+		renderSpecification(specification),
+		[
+			"# A specification",
+			"",
+			"---",
+			"",
+			"## Rule",
+			"",
+			"The rule.",
+			"",
+			"### Example",
+			"",
+			"| Name \\| label | Value |",
+			"|---|---|",
+			"| first | one \\| two |",
+			"",
+			"---",
+		].join("\n"),
+	);
+});
+
+test("renderSpecification omits an unpublished column without expanding its cells", () => {
+	const specification: Specification = {
+		title: "A specification",
+		rules: [
+			{
+				definition: "The rule.",
+				examples: [
+					{
+						id: "unpublished-column",
+						content: [
+							{
+								type: "table",
+								table: table({
+									headings: ["Before", unpublished("Internal data"), "After"],
+									rows: [
+										[
+											"first",
+											{ template: "{missing}", parameters: {} },
+											"last",
+										],
+									],
+								}),
+							},
+						],
+					},
+				],
+			},
+		],
+	};
+	assert.match(
+		renderSpecification(specification),
+		/\| Before \| After \|\n\|---\|---\|\n\| first \| last \|/,
+	);
+});
+
+test("renderSpecification omits multiple unpublished columns across rows without expanding their cells", () => {
+	const specification: Specification = {
+		title: "A specification",
+		rules: [
+			{
+				definition: "The rule.",
+				examples: [
+					{
+						id: "multiple-unpublished-columns",
+						content: [
+							{
+								type: "table",
+								table: table({
+									headings: [
+										"Before",
+										unpublished("Internal number"),
+										unpublished("Internal output"),
+										"After",
+									],
+									rows: [
+										[
+											"first",
+											{ template: "{missing}", parameters: {} },
+											{ template: "{alsoMissing}", parameters: {} },
+											"last",
+										],
+										[
+											"second",
+											{ template: "{missingAgain}", parameters: {} },
+											{ template: "{alsoMissingAgain}", parameters: {} },
+											"final",
+										],
+									],
+								}),
+							},
+						],
+					},
+				],
+			},
+		],
+	};
+	assert.match(
+		renderSpecification(specification),
+		/\| Before \| After \|\n\|---\|---\|\n\| first \| last \|\n\| second \| final \|/,
+	);
+});
+
+test("renderSpecification publishes a heading named Unpublished data by default", () => {
+	const specification: Specification = {
+		title: "A specification",
+		rules: [
+			{
+				definition: "The rule.",
+				examples: [
+					{
+						id: "ordinary-unpublished-data-heading",
+						content: [
+							{
+								type: "table",
+								table: table({
+									headings: ["Before", "Unpublished data", "After"],
+									rows: [["first", "visible", "last"]],
+								}),
+							},
+						],
+					},
+				],
+			},
+		],
+	};
+	assert.match(
+		renderSpecification(specification),
+		/\| Before \| Unpublished data \| After \|\n\|---\|---\|---\|\n\| first \| visible \| last \|/,
+	);
+});
+
+test("renderSpecification preserves braces in literal text and table values", () => {
+	const specification: Specification = {
+		title: "A specification",
+		rules: [
+			{
+				definition: "The rule.",
+				examples: [
+					{
+						id: "literal-braces",
+						content: [
+							{ type: "text", text: "Use {name} literally." },
+							{
+								type: "table",
+								table: table({
+									caption: "Caption {name}",
+									headings: ["Header {name}"],
+									rows: [["Cell {name}"]],
+								}),
+							},
+						],
+					},
+				],
+			},
+		],
+	};
+
+	assert.match(
+		renderSpecification(specification),
+		/Use \{name\} literally\.\n\nCaption \{name\}\n\n\| Header \{name\} \|\n\|---\|\n\| Cell \{name\} \|/,
+	);
+});
+
+test("renderSpecification expands parameterised table headers and cells", () => {
+	const specification: Specification = {
+		title: "A specification",
+		rules: [
+			{
+				definition: "The rule.",
+				examples: [
+					{
+						id: "parameterised-table",
+						content: [
+							{
+								type: "table",
+								table: table({
+									headings: [
+										{
+											template: "Name {kind}",
+											parameters: { kind: "label|value" },
+										},
+									],
+									rows: [
+										[
+											{
+												template: "{name}",
+												parameters: { name: "first|one" },
+											},
+										],
+									],
+								}),
+							},
+						],
+					},
+				],
+			},
+		],
+	};
+
+	assert.match(
+		renderSpecification(specification),
+		/\| Name label\\\|value \|\n\|---\|\n\| first\\\|one \|/,
+	);
+});
+
+test("renderSpecification rejects unknown placeholders in table headers and cells", () => {
+	const tableSpecification = (content: ContentItem): Specification => ({
+		title: "A specification",
+		rules: [
+			{
+				definition: "The rule.",
+				examples: [
+					{
+						id: "unknown-table-placeholder",
+						content: [content],
+					},
+				],
+			},
+		],
+	});
+
+	assert.throws(
+		() =>
+			table({
+				headings: [{ template: "{missing}", parameters: {} }],
+				rows: [["value"]],
+			}),
+		{ message: "Unknown example placeholder: {missing}" },
+	);
+
+	assert.throws(
+		() =>
+			renderSpecification(
+				tableSpecification({
+					type: "table",
+					table: table({
+						headings: ["Heading"],
+						rows: [[{ template: "{missing}", parameters: {} }]],
+					}),
+				}),
+			),
+		{ message: "Unknown example placeholder: {missing}" },
+	);
+});
