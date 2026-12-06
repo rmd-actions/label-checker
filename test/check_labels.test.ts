@@ -1,594 +1,240 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import { renderSpecification } from "../shared/specification-by-example/src/markdown-renderer.ts";
 import {
+	type Cell,
+	cellAt,
+	cellAtAnyOf,
+	type Example,
+	expandText,
+	hasColumn,
+	soleTable,
+	type Text,
+} from "../shared/specification-by-example/src/specification-by-example.ts";
+import { registerSpecificationTests } from "../shared/specification-by-example/src/specification-test-registration.ts";
+import {
+	type CriterionOperator,
+	labelCheckerSpecification,
+} from "./check_labels_specification.ts";
+import {
+	type Requirement,
 	type Requirements,
 	runLabelCheck,
 } from "./check_labels_test_harness.ts";
 
-type Scenario = {
-	name: string;
-	pullRequestNumber: number;
-	labels: string[];
-	requirements: Requirements;
-	prefixMode?: boolean;
-	status: number;
-	stdout: string;
-	stderr: string;
-	output: string;
-};
-
-const scenarios: Scenario[] = [
-	{
-		name: "none, got 0",
-		pullRequestNumber: 1,
-		labels: [],
-		requirements: { none: "major,minor,patch" },
-		status: 0,
-		stdout:
-			"Checking GitHub labels ...\nLabel check successful: required none of 'major', 'minor', 'patch', and found 0.\n",
-		stderr: "",
-		output: "label_check=success",
-	},
-	{
-		name: "none, got 1",
-		pullRequestNumber: 2,
-		labels: ["minor"],
-		requirements: { none: "major,minor,patch" },
-		status: 1,
-		stdout: "Checking GitHub labels ...\n",
-		stderr:
-			"::error:: Label check failed: required none of 'major', 'minor', 'patch', but found 1: 'minor'\n",
-		output: "label_check=failure",
-	},
-	{
-		name: "none, got 2",
-		pullRequestNumber: 3,
-		labels: ["minor", "patch"],
-		requirements: { none: "major,minor,patch" },
-		status: 1,
-		stdout: "Checking GitHub labels ...\n",
-		stderr:
-			"::error:: Label check failed: required none of 'major', 'minor', 'patch', but found 2: 'minor', 'patch'\n",
-		output: "label_check=failure",
-	},
-	{
-		name: "none, got 3",
-		pullRequestNumber: 4,
-		labels: ["major", "minor", "patch"],
-		requirements: { none: "major,minor,patch" },
-		status: 1,
-		stdout: "Checking GitHub labels ...\n",
-		stderr:
-			"::error:: Label check failed: required none of 'major', 'minor', 'patch', but found 3: 'major', 'minor', 'patch'\n",
-		output: "label_check=failure",
-	},
-	{
-		name: "one, got 0",
-		pullRequestNumber: 1,
-		labels: [],
-		requirements: { one: "major,minor,patch" },
-		status: 1,
-		stdout: "Checking GitHub labels ...\n",
-		stderr:
-			"::error:: Label check failed: required 1 of 'major', 'minor', 'patch', but found 0.\n",
-		output: "label_check=failure",
-	},
-	{
-		name: "one, got 1",
-		pullRequestNumber: 2,
-		labels: ["minor"],
-		requirements: { one: "major,minor,patch" },
-		status: 0,
-		stdout:
-			"Checking GitHub labels ...\nLabel check successful: required 1 of 'major', 'minor', 'patch', and found 1: 'minor'\n",
-		stderr: "",
-		output: "label_check=success",
-	},
-	{
-		name: "one, got 2",
-		pullRequestNumber: 3,
-		labels: ["minor", "patch"],
-		requirements: { one: "major,minor,patch" },
-		status: 1,
-		stdout: "Checking GitHub labels ...\n",
-		stderr:
-			"::error:: Label check failed: required 1 of 'major', 'minor', 'patch', but found 2: 'minor', 'patch'\n",
-		output: "label_check=failure",
-	},
-	{
-		name: "one, got 3",
-		pullRequestNumber: 4,
-		labels: ["major", "minor", "patch"],
-		requirements: { one: "major,minor,patch" },
-		status: 1,
-		stdout: "Checking GitHub labels ...\n",
-		stderr:
-			"::error:: Label check failed: required 1 of 'major', 'minor', 'patch', but found 3: 'major', 'minor', 'patch'\n",
-		output: "label_check=failure",
-	},
-	{
-		name: "all, got 0",
-		pullRequestNumber: 1,
-		labels: [],
-		requirements: { all: "major,minor,patch" },
-		status: 1,
-		stdout: "Checking GitHub labels ...\n",
-		stderr:
-			"::error:: Label check failed: required all of 'major', 'minor', 'patch', but found 0.\n",
-		output: "label_check=failure",
-	},
-	{
-		name: "all, got 1",
-		pullRequestNumber: 2,
-		labels: ["minor"],
-		requirements: { all: "major,minor,patch" },
-		status: 1,
-		stdout: "Checking GitHub labels ...\n",
-		stderr:
-			"::error:: Label check failed: required all of 'major', 'minor', 'patch', but found 1: 'minor'\n",
-		output: "label_check=failure",
-	},
-	{
-		name: "all, got 2",
-		pullRequestNumber: 3,
-		labels: ["minor", "patch"],
-		requirements: { all: "major,minor,patch" },
-		status: 1,
-		stdout: "Checking GitHub labels ...\n",
-		stderr:
-			"::error:: Label check failed: required all of 'major', 'minor', 'patch', but found 2: 'minor', 'patch'\n",
-		output: "label_check=failure",
-	},
-	{
-		name: "all, got 3",
-		pullRequestNumber: 4,
-		labels: ["major", "minor", "patch"],
-		requirements: { all: "major,minor,patch" },
-		status: 0,
-		stdout:
-			"Checking GitHub labels ...\nLabel check successful: required all of 'major', 'minor', 'patch', and found 3: 'major', 'minor', 'patch'\n",
-		stderr: "",
-		output: "label_check=success",
-	},
-	{
-		name: "any, got 0",
-		pullRequestNumber: 1,
-		labels: [],
-		requirements: { any: "major,minor,patch" },
-		status: 1,
-		stdout: "Checking GitHub labels ...\n",
-		stderr:
-			"::error:: Label check failed: required any of 'major', 'minor', 'patch', but found 0.\n",
-		output: "label_check=failure",
-	},
-	{
-		name: "any, got 1",
-		pullRequestNumber: 2,
-		labels: ["minor"],
-		requirements: { any: "major,minor,patch" },
-		status: 0,
-		stdout:
-			"Checking GitHub labels ...\nLabel check successful: required any of 'major', 'minor', 'patch', and found 1: 'minor'\n",
-		stderr: "",
-		output: "label_check=success",
-	},
-	{
-		name: "any, got 2",
-		pullRequestNumber: 3,
-		labels: ["minor", "patch"],
-		requirements: { any: "major,minor,patch" },
-		status: 0,
-		stdout:
-			"Checking GitHub labels ...\nLabel check successful: required any of 'major', 'minor', 'patch', and found 2: 'minor', 'patch'\n",
-		stderr: "",
-		output: "label_check=success",
-	},
-	{
-		name: "any, got 3",
-		pullRequestNumber: 4,
-		labels: ["major", "minor", "patch"],
-		requirements: { any: "major,minor,patch" },
-		status: 0,
-		stdout:
-			"Checking GitHub labels ...\nLabel check successful: required any of 'major', 'minor', 'patch', and found 3: 'major', 'minor', 'patch'\n",
-		stderr: "",
-		output: "label_check=success",
-	},
-	{
-		name: "[none, one], got 0",
-		pullRequestNumber: 1,
-		labels: [],
-		requirements: { none: "major,minor,patch", one: "major,minor,patch" },
-		status: 1,
-		stdout:
-			"Checking GitHub labels ...\nLabel check successful: required none of 'major', 'minor', 'patch', and found 0.\n",
-		stderr:
-			"::error:: Label check failed: required 1 of 'major', 'minor', 'patch', but found 0.\n",
-		output: "label_check=failure",
-	},
-	{
-		name: "[none, one], got 1",
-		pullRequestNumber: 2,
-		labels: ["minor"],
-		requirements: { none: "major,minor,patch", one: "major,minor,patch" },
-		status: 1,
-		stdout:
-			"Checking GitHub labels ...\nLabel check successful: required 1 of 'major', 'minor', 'patch', and found 1: 'minor'\n",
-		stderr:
-			"::error:: Label check failed: required none of 'major', 'minor', 'patch', but found 1: 'minor'\n",
-		output: "label_check=failure",
-	},
-	{
-		name: "[none, one], got 2",
-		pullRequestNumber: 3,
-		labels: ["minor", "patch"],
-		requirements: { none: "major,minor,patch", one: "major,minor,patch" },
-		status: 1,
-		stdout: "Checking GitHub labels ...\n",
-		stderr:
-			"::error:: Label check failed: required 1 of 'major', 'minor', 'patch', but found 2: 'minor', 'patch'\nLabel check failed: required none of 'major', 'minor', 'patch', but found 2: 'minor', 'patch'\n",
-		output: "label_check=failure",
-	},
-	{
-		name: "[none, one], got 3",
-		pullRequestNumber: 4,
-		labels: ["major", "minor", "patch"],
-		requirements: { none: "major,minor,patch", one: "major,minor,patch" },
-		status: 1,
-		stdout: "Checking GitHub labels ...\n",
-		stderr:
-			"::error:: Label check failed: required 1 of 'major', 'minor', 'patch', but found 3: 'major', 'minor', 'patch'\nLabel check failed: required none of 'major', 'minor', 'patch', but found 3: 'major', 'minor', 'patch'\n",
-		output: "label_check=failure",
-	},
-	{
-		name: "[none, one, all], got 0",
-		pullRequestNumber: 1,
-		labels: [],
-		requirements: {
-			none: "major,minor,patch",
-			one: "major,minor,patch",
-			all: "major,minor,patch",
-		},
-		status: 1,
-		stdout:
-			"Checking GitHub labels ...\nLabel check successful: required none of 'major', 'minor', 'patch', and found 0.\n",
-		stderr:
-			"::error:: Label check failed: required 1 of 'major', 'minor', 'patch', but found 0.\nLabel check failed: required all of 'major', 'minor', 'patch', but found 0.\n",
-		output: "label_check=failure",
-	},
-	{
-		name: "[none, one, all], got 1",
-		pullRequestNumber: 2,
-		labels: ["minor"],
-		requirements: {
-			none: "major,minor,patch",
-			one: "major,minor,patch",
-			all: "major,minor,patch",
-		},
-		status: 1,
-		stdout:
-			"Checking GitHub labels ...\nLabel check successful: required 1 of 'major', 'minor', 'patch', and found 1: 'minor'\n",
-		stderr:
-			"::error:: Label check failed: required none of 'major', 'minor', 'patch', but found 1: 'minor'\nLabel check failed: required all of 'major', 'minor', 'patch', but found 1: 'minor'\n",
-		output: "label_check=failure",
-	},
-	{
-		name: "[none, one, all], got 2",
-		pullRequestNumber: 3,
-		labels: ["minor", "patch"],
-		requirements: {
-			none: "major,minor,patch",
-			one: "major,minor,patch",
-			all: "major,minor,patch",
-		},
-		status: 1,
-		stdout: "Checking GitHub labels ...\n",
-		stderr:
-			"::error:: Label check failed: required 1 of 'major', 'minor', 'patch', but found 2: 'minor', 'patch'\nLabel check failed: required none of 'major', 'minor', 'patch', but found 2: 'minor', 'patch'\nLabel check failed: required all of 'major', 'minor', 'patch', but found 2: 'minor', 'patch'\n",
-		output: "label_check=failure",
-	},
-	{
-		name: "[none, one, all], got 3",
-		pullRequestNumber: 4,
-		labels: ["major", "minor", "patch"],
-		requirements: {
-			none: "major,minor,patch",
-			one: "major,minor,patch",
-			all: "major,minor,patch",
-		},
-		status: 1,
-		stdout:
-			"Checking GitHub labels ...\nLabel check successful: required all of 'major', 'minor', 'patch', and found 3: 'major', 'minor', 'patch'\n",
-		stderr:
-			"::error:: Label check failed: required 1 of 'major', 'minor', 'patch', but found 3: 'major', 'minor', 'patch'\nLabel check failed: required none of 'major', 'minor', 'patch', but found 3: 'major', 'minor', 'patch'\n",
-		output: "label_check=failure",
-	},
-	{
-		name: "[none, one, all, any], got 0",
-		pullRequestNumber: 1,
-		labels: [],
-		requirements: {
-			none: "major,minor,patch",
-			one: "major,minor,patch",
-			all: "major,minor,patch",
-			any: "major,minor,patch",
-		},
-		status: 1,
-		stdout:
-			"Checking GitHub labels ...\nLabel check successful: required none of 'major', 'minor', 'patch', and found 0.\n",
-		stderr:
-			"::error:: Label check failed: required 1 of 'major', 'minor', 'patch', but found 0.\nLabel check failed: required all of 'major', 'minor', 'patch', but found 0.\nLabel check failed: required any of 'major', 'minor', 'patch', but found 0.\n",
-		output: "label_check=failure",
-	},
-	{
-		name: "[none, one, all, any], got 1",
-		pullRequestNumber: 2,
-		labels: ["minor"],
-		requirements: {
-			none: "major,minor,patch",
-			one: "major,minor,patch",
-			all: "major,minor,patch",
-			any: "major,minor,patch",
-		},
-		status: 1,
-		stdout:
-			"Checking GitHub labels ...\nLabel check successful: required 1 of 'major', 'minor', 'patch', and found 1: 'minor'\nLabel check successful: required any of 'major', 'minor', 'patch', and found 1: 'minor'\n",
-		stderr:
-			"::error:: Label check failed: required none of 'major', 'minor', 'patch', but found 1: 'minor'\nLabel check failed: required all of 'major', 'minor', 'patch', but found 1: 'minor'\n",
-		output: "label_check=failure",
-	},
-	{
-		name: "[none, one, all, any], got 2",
-		pullRequestNumber: 3,
-		labels: ["minor", "patch"],
-		requirements: {
-			none: "major,minor,patch",
-			one: "major,minor,patch",
-			all: "major,minor,patch",
-			any: "major,minor,patch",
-		},
-		status: 1,
-		stdout:
-			"Checking GitHub labels ...\nLabel check successful: required any of 'major', 'minor', 'patch', and found 2: 'minor', 'patch'\n",
-		stderr:
-			"::error:: Label check failed: required 1 of 'major', 'minor', 'patch', but found 2: 'minor', 'patch'\nLabel check failed: required none of 'major', 'minor', 'patch', but found 2: 'minor', 'patch'\nLabel check failed: required all of 'major', 'minor', 'patch', but found 2: 'minor', 'patch'\n",
-		output: "label_check=failure",
-	},
-	{
-		name: "[none, one, all, any], got 3",
-		pullRequestNumber: 4,
-		labels: ["major", "minor", "patch"],
-		requirements: {
-			none: "major,minor,patch",
-			one: "major,minor,patch",
-			all: "major,minor,patch",
-			any: "major,minor,patch",
-		},
-		status: 1,
-		stdout:
-			"Checking GitHub labels ...\nLabel check successful: required all of 'major', 'minor', 'patch', and found 3: 'major', 'minor', 'patch'\nLabel check successful: required any of 'major', 'minor', 'patch', and found 3: 'major', 'minor', 'patch'\n",
-		stderr:
-			"::error:: Label check failed: required 1 of 'major', 'minor', 'patch', but found 3: 'major', 'minor', 'patch'\nLabel check failed: required none of 'major', 'minor', 'patch', but found 3: 'major', 'minor', 'patch'\n",
-		output: "label_check=failure",
-	},
-	{
-		name: "prefix none, got 0",
-		pullRequestNumber: 1,
-		labels: [],
-		requirements: { none: "type:" },
-		prefixMode: true,
-		status: 0,
-		stdout:
-			"Checking GitHub labels ...\nLabel check successful: required none prefixed with 'type:', and found 0.\n",
-		stderr: "",
-		output: "label_check=success",
-	},
-	{
-		name: "prefix none, got 1",
-		pullRequestNumber: 5,
-		labels: ["type:fix"],
-		requirements: { none: "type:" },
-		prefixMode: true,
-		status: 1,
-		stdout: "Checking GitHub labels ...\n",
-		stderr:
-			"::error:: Label check failed: required none prefixed with 'type:', but found 1: 'type:fix'\n",
-		output: "label_check=failure",
-	},
-	{
-		name: "prefix none, got 2",
-		pullRequestNumber: 6,
-		labels: ["type:fix", "type:feature"],
-		requirements: { none: "type:" },
-		prefixMode: true,
-		status: 1,
-		stdout: "Checking GitHub labels ...\n",
-		stderr:
-			"::error:: Label check failed: required none prefixed with 'type:', but found 2: 'type:fix', 'type:feature'\n",
-		output: "label_check=failure",
-	},
-	{
-		name: "prefix none, got 3",
-		pullRequestNumber: 7,
-		labels: ["type:fix", "type:feature", "type:documentation"],
-		requirements: { none: "type:" },
-		prefixMode: true,
-		status: 1,
-		stdout: "Checking GitHub labels ...\n",
-		stderr:
-			"::error:: Label check failed: required none prefixed with 'type:', but found 3: 'type:fix', 'type:feature', 'type:documentation'\n",
-		output: "label_check=failure",
-	},
-	{
-		name: "prefix one, got 0",
-		pullRequestNumber: 1,
-		labels: [],
-		requirements: { one: "type:" },
-		prefixMode: true,
-		status: 1,
-		stdout: "Checking GitHub labels ...\n",
-		stderr:
-			"::error:: Label check failed: required 1 prefixed with 'type:', but found 0.\n",
-		output: "label_check=failure",
-	},
-	{
-		name: "prefix one, got 1",
-		pullRequestNumber: 5,
-		labels: ["type:fix"],
-		requirements: { one: "type:" },
-		prefixMode: true,
-		status: 0,
-		stdout:
-			"Checking GitHub labels ...\nLabel check successful: required 1 prefixed with 'type:', and found 1: 'type:fix'\n",
-		stderr: "",
-		output: "label_check=success",
-	},
-	{
-		name: "prefix one, got 2",
-		pullRequestNumber: 6,
-		labels: ["type:fix", "type:feature"],
-		requirements: { one: "type:" },
-		prefixMode: true,
-		status: 1,
-		stdout: "Checking GitHub labels ...\n",
-		stderr:
-			"::error:: Label check failed: required 1 prefixed with 'type:', but found 2: 'type:fix', 'type:feature'\n",
-		output: "label_check=failure",
-	},
-	{
-		name: "prefix one, got 3",
-		pullRequestNumber: 7,
-		labels: ["type:fix", "type:feature", "type:documentation"],
-		requirements: { one: "type:" },
-		prefixMode: true,
-		status: 1,
-		stdout: "Checking GitHub labels ...\n",
-		stderr:
-			"::error:: Label check failed: required 1 prefixed with 'type:', but found 3: 'type:fix', 'type:feature', 'type:documentation'\n",
-		output: "label_check=failure",
-	},
-	{
-		name: "prefix any, got 0",
-		pullRequestNumber: 1,
-		labels: [],
-		requirements: { any: "type:" },
-		prefixMode: true,
-		status: 1,
-		stdout: "Checking GitHub labels ...\n",
-		stderr:
-			"::error:: Label check failed: required any prefixed with 'type:', but found 0.\n",
-		output: "label_check=failure",
-	},
-	{
-		name: "prefix any, got 1",
-		pullRequestNumber: 5,
-		labels: ["type:fix"],
-		requirements: { any: "type:" },
-		prefixMode: true,
-		status: 0,
-		stdout:
-			"Checking GitHub labels ...\nLabel check successful: required any prefixed with 'type:', and found 1: 'type:fix'\n",
-		stderr: "",
-		output: "label_check=success",
-	},
-	{
-		name: "prefix any, got 2",
-		pullRequestNumber: 6,
-		labels: ["type:fix", "type:feature"],
-		requirements: { any: "type:" },
-		prefixMode: true,
-		status: 0,
-		stdout:
-			"Checking GitHub labels ...\nLabel check successful: required any prefixed with 'type:', and found 2: 'type:fix', 'type:feature'\n",
-		stderr: "",
-		output: "label_check=success",
-	},
-	{
-		name: "prefix any, got 3",
-		pullRequestNumber: 7,
-		labels: ["type:fix", "type:feature", "type:documentation"],
-		requirements: { any: "type:" },
-		prefixMode: true,
-		status: 0,
-		stdout:
-			"Checking GitHub labels ...\nLabel check successful: required any prefixed with 'type:', and found 3: 'type:fix', 'type:feature', 'type:documentation'\n",
-		stderr: "",
-		output: "label_check=success",
-	},
-	{
-		name: "prefix [none, one], got none",
-		pullRequestNumber: 1,
-		labels: [],
-		requirements: { none: "type:", one: "type:" },
-		prefixMode: true,
-		status: 1,
-		stdout:
-			"Checking GitHub labels ...\nLabel check successful: required none prefixed with 'type:', and found 0.\n",
-		stderr:
-			"::error:: Label check failed: required 1 prefixed with 'type:', but found 0.\n",
-		output: "label_check=failure",
-	},
-];
-
-for (const scenario of scenarios) {
-	test(`checks labels for ${scenario.name}`, async () => {
-		const result = await runLabelCheck({
-			pullRequestNumber: scenario.pullRequestNumber,
-			labels: scenario.labels,
-			requirements: scenario.requirements,
-			prefixMode: scenario.prefixMode,
-		});
-
-		assert.equal(result.status, scenario.status);
-		assert.equal(result.stdout, scenario.stdout);
-		assert.equal(result.stderr, scenario.stderr);
-		assert.equal(result.output, scenario.output);
+test("criterion interpreter rejects missing or unsupported operators", () => {
+	const criterion: Text = {
+		template: "{operator} {labels}",
+		parameters: { labels: "bug" },
+	};
+	assert.throws(() => interpretCriterion(criterion, "Criterion"), {
+		message: "Expected a supported operator for Criterion",
 	});
+
+	const unsupportedOperator: Text = {
+		template: "{operator} {labels}",
+		parameters: { operator: "Sometimes", labels: "bug" },
+	};
+	assert.throws(() => interpretCriterion(unsupportedOperator, "Criterion"), {
+		message: "Expected a supported operator for Criterion",
+	});
+});
+
+test("criterion interpreter preserves parameter order", () => {
+	const criterion: Text = {
+		template: "{operator} {first} {second}",
+		parameters: {
+			first: "type:",
+			second: "visibility/",
+			operator: "No",
+		},
+	};
+
+	assert.deepEqual(interpretCriterion(criterion, "Criterion"), {
+		requirement: "none",
+		input: "type:,visibility/",
+	});
+});
+
+test("output assertion rejects duplicate label-check assignments", () => {
+	assert.throws(() =>
+		assertOutput(
+			"label_check=success\nmatched_labels=[]\nlabel_check=failure\n",
+			"label_check=success",
+		),
+	);
+});
+
+test("exact-match criteria exclude labels that only share a prefix", async () => {
+	const result = await runLabelCheck({
+		pullRequestNumber: 123,
+		labels: ["release:minor-extra"],
+		requirements: { one: "release:minor" },
+		forceVirtual: true,
+	});
+
+	assert.equal(result.status, 1);
+	assert.equal(result.output, "label_check=failure\nmatched_labels=[]\n");
+});
+
+test("published label-checker specification is up to date", async () => {
+	const publishedMarkdown = await readFile(
+		new URL("../spec/label-checker.md", import.meta.url),
+		"utf8",
+	);
+	const expectedMarkdown = renderSpecification(labelCheckerSpecification);
+
+	assert.equal(
+		publishedMarkdown,
+		expectedMarkdown,
+		"Published label-checker.md is stale. Regenerate it with:\n" +
+			"node test/publish-label-checker-spec.ts",
+	);
+});
+
+registerSpecificationTests(labelCheckerSpecification, (example) =>
+	verifySpecificationExample(example),
+);
+
+async function verifySpecificationExample(example: Example): Promise<void> {
+	const exampleTable = soleTable(example);
+	const prefixMode = example.associatedData?.prefixMode;
+	assert(typeof prefixMode === "boolean", "Expected a boolean prefix mode");
+	const verifiesMatchedLabels = hasColumn(exampleTable, "Matched labels");
+	for (const row of exampleTable.rows) {
+		await verifySpecificationRow(row, prefixMode, verifiesMatchedLabels);
+	}
 }
 
-for (const scenario of [
-	{
-		name: "all",
-		requirements: { all: "type:" },
-		stderr:
-			"::error:: The label checker does not support prefix checking with `all_of`, as that is not a logical combination.\n",
-	},
-	{
-		name: "none",
-		requirements: { none: "type:,visibility/" },
-		stderr:
-			"::error:: Currently the label checker only supports checking with one prefix, not multiple.\n",
-	},
-	{
-		name: "one",
-		requirements: { one: "type:,visibility/" },
-		stderr:
-			"::error:: Currently the label checker only supports checking with one prefix, not multiple.\n",
-	},
-	{
-		name: "any",
-		requirements: { any: "type:,visibility/" },
-		stderr:
-			"::error:: Currently the label checker only supports checking with one prefix, not multiple.\n",
-	},
-	{
-		name: "all with multiple prefixes",
-		requirements: { all: "type:,visibility/" },
-		stderr:
-			"::error:: Currently the label checker only supports checking with one prefix, not multiple.\n",
-	},
-] as const) {
-	test(`rejects prefix ${scenario.name} configuration`, async () => {
-		const result = await runLabelCheck({
-			pullRequestNumber: 1,
-			labels: [],
-			requirements: scenario.requirements,
-			prefixMode: true,
-		});
-
-		assert.equal(result.status, 1);
-		assert.equal(result.stdout, "Checking GitHub labels ...\n");
-		assert.equal(result.stderr, scenario.stderr);
-		assert.equal(result.output, "label_check=failure");
+async function verifySpecificationRow(
+	row: readonly Cell[],
+	prefixMode: boolean,
+	verifiesMatchedLabels: boolean,
+): Promise<void> {
+	const pullRequestNumber = parsePullRequestNumber(
+		cellAt(row, "Pull request number"),
+	);
+	const expectedStdout = cellAt(row, "Expected stdout");
+	const expectedStderr = cellAt(row, "Expected stderr");
+	const labels = parseLabels(cellAt(row, "Labels on the pull request"));
+	const requirements: Requirements = {};
+	const criteria = row
+		.filter((cell) =>
+			/^Criterion(?: \d+)?$/.test(expandText(cell.heading.name)),
+		)
+		.map(criterionFromCell);
+	for (const criterion of criteria)
+		requirements[criterion.requirement] = criterion.input;
+	const expectedOutcome = interpretOutcome(
+		cellAtAnyOf(row, "Outcome", "Overall outcome"),
+	);
+	const result = await runLabelCheck({
+		pullRequestNumber,
+		labels,
+		requirements,
+		prefixMode,
 	});
+	const expectedMatchedLabels = verifiesMatchedLabels
+		? parseExpectedMatchedLabels(cellAt(row, "Matched labels"))
+		: undefined;
+	assert.equal(result.status, expectedOutcome.status);
+	assert.equal(result.stdout, expectedStdout);
+	assert.equal(result.stderr, expectedStderr);
+	assertOutput(result.output, expectedOutcome.output, expectedMatchedLabels);
+}
+
+function assertOutput(
+	output: string,
+	expectedLabelCheck: string,
+	expectedMatchedLabels?: string[],
+): void {
+	const labelCheckAssignments = output
+		.split("\n")
+		.filter((line) => line.startsWith("label_check="));
+	assert.deepEqual(labelCheckAssignments, [expectedLabelCheck]);
+	if (expectedMatchedLabels !== undefined) {
+		const outputLines = output.split("\n");
+		assert.equal(outputLines.length, 3);
+		assert.equal(outputLines[2], "");
+		const matchedLabelsLine = outputLines[1] ?? "";
+		assert(matchedLabelsLine.startsWith("matched_labels="));
+		const actualMatchedLabels: unknown = JSON.parse(
+			matchedLabelsLine.slice("matched_labels=".length),
+		);
+		assert(Array.isArray(actualMatchedLabels));
+		assert(actualMatchedLabels.every((label) => typeof label === "string"));
+		assert.deepEqual(
+			[...actualMatchedLabels].sort(),
+			[...expectedMatchedLabels].sort(),
+		);
+	}
+}
+
+function parseExpectedMatchedLabels(value: string): string[] {
+	return value === "" ? [] : value.split(", ");
+}
+
+function parsePullRequestNumber(value: string): number {
+	const pullRequestNumber = Number(value);
+	assert(
+		Number.isSafeInteger(pullRequestNumber) && pullRequestNumber > 0,
+		"Expected a positive pull request number",
+	);
+	return pullRequestNumber;
+}
+
+function interpretOutcome(outcome: string):
+	| { status: 0; output: "label_check=success" }
+	| {
+			status: 1;
+			output: "label_check=failure";
+	  } {
+	assert(outcome === "Success" || outcome === "Failure" || outcome === "Error");
+	return outcome === "Success"
+		? { status: 0, output: "label_check=success" }
+		: { status: 1, output: "label_check=failure" };
+}
+
+function parseLabels(labelsText: string): string[] {
+	return labelsText === "(none)" ? [] : labelsText.split(", ");
+}
+
+const requirementByOperator: Record<CriterionOperator, Requirement> = {
+	"None of": "none",
+	No: "none",
+	"Exactly one of": "one",
+	"Exactly one": "one",
+	"At least one of": "any",
+	"At least one": "any",
+	"All of": "all",
+	All: "all",
+};
+
+function criterionFromCell(cell: Cell): {
+	requirement: Requirement;
+	input: string;
+} {
+	const heading = expandText(cell.heading.name);
+	return interpretCriterion(cell.value, heading);
+}
+
+function interpretCriterion(
+	criterion: Text,
+	heading: string,
+): { requirement: Requirement; input: string } {
+	assert(typeof criterion !== "string", `Expected parameterised ${heading}`);
+	const { operator, ...inputParameters } = criterion.parameters;
+	assert(
+		isCriterionOperator(operator),
+		`Expected a supported operator for ${heading}`,
+	);
+	return {
+		requirement: requirementByOperator[operator],
+		input: Object.values(inputParameters).join(",").replaceAll(", ", ","),
+	};
+}
+
+function isCriterionOperator(value: string): value is CriterionOperator {
+	return Object.hasOwn(requirementByOperator, value);
 }

@@ -9,6 +9,10 @@ on:  # yamllint disable-line rule:truthy
       - labeled
       - unlabeled
 
+permissions:
+  contents: read
+  pull-requests: read
+
 jobs:
 
   end_to_end_test_one_of:
@@ -17,9 +21,11 @@ jobs:
     # Run the workflow using the label checker code in the branch for the current PR
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: ./
         with:
-          one_of: major,minor,patch
+          one_of: release:major,release:minor,release:patch
           repo_token: ${{ secrets.GITHUB_TOKEN }}
 
   end_to_end_test_none_of:
@@ -28,6 +34,8 @@ jobs:
     # Run the workflow using the label checker code in the branch for the current PR
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: ./
         with:
           none_of: missing
@@ -39,9 +47,11 @@ jobs:
     # Run the workflow using the label checker code in the branch for the current PR
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: ./
         with:
-          any_of: major,minor,patch
+          any_of: release:major,release:minor,release:patch
           repo_token: ${{ secrets.GITHUB_TOKEN }}
 
   end_to_end_test_multiple_checks:
@@ -50,11 +60,13 @@ jobs:
     # Run the workflow using the label checker code in the branch for the current PR
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: ./
         with:
-          one_of: major,minor,patch
+          one_of: release:major,release:minor,release:patch
           none_of: missing
-          any_of: major,minor,patch
+          any_of: release:major,release:minor,release:patch
           repo_token: ${{ secrets.GITHUB_TOKEN }}
 
   end_to_end_test_allow_failure:
@@ -63,10 +75,12 @@ jobs:
     # Run the workflow using the label checker code in the branch for the current PR
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - id: success_scenario
         uses: ./
         with:
-          one_of: major,minor,patch
+          one_of: release:major,release:minor,release:patch
           allow_failure: true
           repo_token: ${{ secrets.GITHUB_TOKEN }}
       - id: failure_scenario
@@ -90,8 +104,58 @@ jobs:
     # Run the workflow using the label checker code in the branch for the current PR
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: ./
         with:
           prefix_mode: true
           none_of: "type:"
           repo_token: ${{ secrets.GITHUB_TOKEN }}
+
+  end_to_end_test_prefix_one_of:
+    name: end-to-end test prefix one_of
+    runs-on: ubuntu-latest
+    # Run the workflow using the label checker code in the branch for the current PR
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./
+        with:
+          prefix_mode: true
+          one_of: "release:"
+          repo_token: ${{ secrets.GITHUB_TOKEN }}
+
+  end_to_end_test_prefix_any_of:
+    name: end-to-end test prefix any_of
+    runs-on: ubuntu-latest
+    # Run the workflow using the label checker code in the branch for the current PR
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./
+        with:
+          prefix_mode: true
+          any_of: "release:"
+          repo_token: ${{ secrets.GITHUB_TOKEN }}
+
+  end_to_end_test_prefix_none_of_failure:
+    name: end-to-end test prefix none_of failure
+    runs-on: ubuntu-latest
+    # Run the workflow using the label checker code in the branch for the current PR
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: failure_scenario
+        uses: ./
+        with:
+          prefix_mode: true
+          none_of: "release:"
+          allow_failure: true
+          repo_token: ${{ secrets.GITHUB_TOKEN }}
+      - if: steps.failure_scenario.outputs.label_check != 'failure'
+        run: |
+          echo "Prefix none_of release-label scenario did not fail, exiting"
+          exit 1
